@@ -19,6 +19,9 @@ keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust",
 ureq = { version = "2", features = ["json"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+
 [build-dependencies]
 embed-resource = "3.0.12"
 

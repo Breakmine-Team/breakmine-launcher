@@ -10,6 +10,23 @@ use gpui::{AnimationExt,
 use serde_json::Value;
 use std::{rc::Rc, time::{Duration, Instant}};
 
+fn toggle_window_maximized(window: &Window) {
+    #[cfg(target_os = "windows")]
+    if window.is_maximized() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[link(name = "user32")]
+        unsafe extern "system" { fn ShowWindow(window: isize, command: i32) -> i32; }
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::Win32(handle) = handle.as_raw() {
+                // GPUI 0.2's Windows zoom only maximizes; restore the previous bounds.
+                unsafe { ShowWindow(handle.hwnd.get(), 9); }
+                return;
+            }
+        }
+    }
+    window.zoom_window();
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
     Home,
@@ -359,9 +376,9 @@ impl Launcher {
 
     // ── shell ────────────────────────────────────────────────────────────
 
-    fn tab(&self, route: Route, label: &'static str, icon_name: &'static str, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn tab(&self, route: Route, label: &'static str, icon_name: &'static str, narrow: bool, tight: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let on = self.route == route;
-        let pad = if narrow { 8. } else { 14. };
+        let pad = if tight { 4. } else if narrow { 8. } else { 14. };
         let key: SharedString = format!("tab:{label}").into();
         let grow = crate::ui::motion::since_change(format!("tabbar:{label}"), if on { "1" } else { "0" }, 250.);
         let grow = if on { crate::ui::motion::cubic(0.3, 1.4, 0.5, 1., grow) } else { 0. };
@@ -391,7 +408,7 @@ impl Launcher {
 
     fn win_btn(id: &'static str, name: &'static str, close: bool) -> gpui::Stateful<gpui::Div> {
         let key: SharedString = format!("win:{id}").into();
-        crate::ui::motion::hoverable(div().id(id), key.clone())
+        crate::ui::motion::hoverable(div().id(id).debug_selector(move || id.into()), key.clone())
             .w(px(34.))
             .h(px(32.))
             .flex()
@@ -404,14 +421,14 @@ impl Launcher {
             .child(crate::ui::motion::animated_icon(name, 16., c(DIM), &key))
     }
 
-    fn window_buttons(&self, with_max: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn window_buttons(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .items_center()
-            .gap(px(4.))
-            .child(Self::win_btn("win-min", "min", false).on_click(|_, w, _| w.minimize_window()))
-            .when(with_max, |d| d.child(Self::win_btn("win-max", "max", false).on_click(|_, w, _| w.zoom_window())))
-            .child(Self::win_btn("win-close", "close", true).on_click(cx.listener(|this, _, _, cx| {
+            .gap(px(if compact { 0. } else { 4. }))
+            .child(Self::win_btn("win-min", "min", false).when(compact, |d| d.w(px(26.))).on_click(|_, w, _| w.minimize_window()))
+            .child(Self::win_btn("win-max", "max", false).when(compact, |d| d.w(px(26.))).on_click(|_, w, _| toggle_window_maximized(w)))
+            .child(Self::win_btn("win-close", "close", true).when(compact, |d| d.w(px(26.))).on_click(cx.listener(|this, _, _, cx| {
                 this.stop_game();
                 cx.quit();
             })))
@@ -567,9 +584,10 @@ impl Launcher {
         let width = f32::from(window.viewport_size().width);
         let narrow = width <= 1100.;
         let compact = width <= 1050.;
+        let tight = width <= 600.;
         let mut tabs = div().flex().gap(px(2.)).ml(px(if narrow { 4. } else { 10. }));
         for (route, label, ic) in TABS {
-            tabs = tabs.child(self.tab(route, label, ic, compact, cx));
+            tabs = tabs.child(self.tab(route, label, ic, compact, tight, cx));
         }
         let close: Handler = handler({
             let view = cx.entity().downgrade();
@@ -675,11 +693,7 @@ impl Launcher {
                     )
                     .child(account)
                     .when(!compact, |d| d.child(div().w(px(1.)).h(px(22.)).mx(px(8.)).bg(c(0x1f1f1f))))
-                    .when(!compact, |d| d.child(self.window_buttons(true, cx)))
-                    .when(compact, |d| d.child(Self::win_btn("win-close-compact", "close", true).on_click(cx.listener(|this, _, _, cx| {
-                        this.stop_game();
-                        cx.quit();
-                    })))),
+                    .child(self.window_buttons(compact, cx)),
             )
     }
 
@@ -1038,6 +1052,28 @@ mod layout_regression_tests {
             }
             let account = cx.debug_bounds("top-account").expect("account rendered");
             assert!(account.left() >= previous_right && account.right() <= px(width), "account outside navigation at {width}px: {account:?}");
+            let mut right = account.right();
+            for button in ["win-min", "win-max", "win-close"] {
+                let bounds = cx.debug_bounds(button).expect("window control rendered");
+                assert!(bounds.left() >= right && bounds.right() <= px(width), "window control outside navigation at {width}px: {button} {bounds:?}");
+                right = bounds.right();
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn settings_navigation_and_panel_fit_narrow_windows(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| crate::layout_test_launcher(cx));
+        cx.update(|_, app| view.update(app, |launcher, _| launcher.route = Route::Settings));
+        for width in [480., 576., 760., 800.] {
+            cx.simulate_resize(gpui::size(px(width), px(700.)));
+            cx.refresh().unwrap();
+            let panel = cx.debug_bounds("settings-panel").expect("settings panel rendered");
+            assert!(panel.left() >= px(0.) && panel.right() <= px(width), "settings panel exceeds window at {width}px: {panel:?}");
+            for id in ["settings-general", "settings-game", "settings-build", "settings-look", "settings-accounts", "settings-about"] {
+                let bounds = cx.debug_bounds(id).expect("settings tab rendered");
+                assert!(bounds.left() >= px(0.) && bounds.right() <= px(width), "settings tab exceeds window at {width}px: {id} {bounds:?}");
+            }
         }
     }
 

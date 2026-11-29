@@ -40,8 +40,8 @@ const MENU: [(&str, &str, &str); 6] = [
 
 /// Text settings: key, placeholder.
 const FIELDS: [(&str, &str); 8] = [
-    ("windowWidth", ""),
-    ("windowHeight", ""),
+    ("windowWidth", "1280"),
+    ("windowHeight", "720"),
     ("onlineUrl", "https://game.breakmine.com/"),
     ("localUrl", "http://localhost:8000/"),
     ("customUrl", "https://play.example.com/"),
@@ -561,6 +561,7 @@ impl Launcher {
         let section = self.v.settings.section;
         let label = MENU.iter().find(|m| m.0 == section).map(|m| m.1).unwrap_or("General");
         let mut menu = div()
+            .debug_selector(|| "settings-menu".into())
             .w(px(if f32::from(window.viewport_size().width) <= 1100. { 200. } else { 240. }))
             .flex_none()
             .flex()
@@ -575,7 +576,7 @@ impl Launcher {
         for (id, l, ic) in MENU {
             let on = section == id;
             menu = menu.child(
-                div()
+                div().debug_selector(move || format!("settings-{id}").into())
                     .id(SharedString::from(format!("set-{id}")))
                     .h(px(42.))
                     .flex()
@@ -616,7 +617,7 @@ impl Launcher {
             .flex()
             .when(compact, |d| d.flex_col())
             .child(menu)
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(20.)).pt(px(22.)).px(px(if compact { 16. } else { 28. })).pb(px(28.)).child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(label)).child(body))
+            .child(div().debug_selector(|| "settings-panel".into()).flex_1().min_w_0().flex().flex_col().gap(px(20.)).pt(px(22.)).px(px(if compact { 16. } else { 28. })).pb(px(28.)).child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).child(label)).child(body))
     }
 
     fn pick_game_dir(&mut self, cx: &mut Context<Self>) {
