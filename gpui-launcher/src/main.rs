@@ -655,11 +655,24 @@ impl Render for Launcher {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn initial_window_dimensions(display_width: f32, display_height: f32) -> (f32, f32) {
+    ((display_width * 0.92).min(1280.).max(1.), (display_height * 0.90).min(720.).max(1.))
+}
+
 fn main() {
     Application::new().run(|cx: &mut App| {
         ui::theme::load_fonts(cx);
         text_input::bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(1280.), px(720.)), cx);
+        #[cfg(target_os = "windows")]
+        let initial_size = cx.primary_display().map(|display| {
+            let screen = display.bounds().size;
+            let (width, height) = initial_window_dimensions(screen.width.into(), screen.height.into());
+            size(px(width), px(height))
+        }).unwrap_or_else(|| size(px(1280.), px(720.)));
+        #[cfg(not(target_os = "windows"))]
+        let initial_size = size(px(1280.), px(720.));
+        let bounds = Bounds::centered(None, initial_size, cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -674,6 +687,18 @@ fn main() {
         .expect("Couldn't open GPUI window");
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod initial_window_tests {
+    use super::initial_window_dimensions;
+
+    #[test]
+    fn initial_window_fits_small_high_dpi_displays_and_keeps_normal_size() {
+        let (width, height) = initial_window_dimensions(1366. / 1.5, 768. / 1.5);
+        assert!(width < 1366. / 1.5 && height < 768. / 1.5);
+        assert_eq!(initial_window_dimensions(1920., 1080.), (1280., 720.));
+    }
 }
 
 #[cfg(test)]
